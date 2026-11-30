@@ -45,6 +45,24 @@ cp .env.example .env
 docker compose --profile judge up --build -d --wait
 ```
 
+### One-click macOS launcher (trusted local Docker Desktop)
+
+From the repository root, enable the launcher once:
+
+```sh
+chmod +x start.command
+./start.command
+```
+
+After that, double-click `start.command` in Finder, or run `./start.command` in Terminal.
+The script checks Docker Desktop, preserves your existing `.env`, starts the **full** stack (including the code judge) with `docker-compose.judge-local.yml`, waits for readiness, and opens the browser at the configured `FRONTEND_PORT` (default 3000).
+
+**Security:** The local judge override grants the worker control of the Docker daemon; use **only on your trusted Mac**, never for production or publicly exposed deployments. The first launch may build large executor images. Stop services without deleting data:
+
+```sh
+docker compose -p eklavya -f docker-compose.yml -f docker-compose.judge-local.yml --profile judge down
+```
+
 ### Docker Desktop on macOS (trusted local development)
 
 On Docker Desktop installations where the judge socket is owned by root and
