@@ -110,3 +110,36 @@ def test_worker_mode_still_uses_celery(monkeypatch):
     judge_client.enqueue_dataset_practice("dataset")
     assert calls == [(("judge.evaluate",), {"args": ["existing"]}),
                      (("judge.dataset_practice",), {"args": ["dataset"]})]
+
+
+@pytest.fixture
+def python_demo_db(judge_db, monkeypatch):
+    monkeypatch.setattr(hosted_judge, "settings", lambda: SimpleNamespace(judge_mode="hosted_demo"))
+    monkeypatch.setattr(judge_client, "settings", lambda: SimpleNamespace(judge_mode="hosted_demo"))
+    with judge_db() as db:
+        db.add(Case(problem_slug="python", input_data="2\n", expected_output="4\n", is_hidden=False))
+        db.add(Case(problem_slug="python", input_data="5\n", expected_output="10\n", is_hidden=True))
+        db.commit()
+    return judge_db
+
+
+def test_demo_runs_public_sample_without_accessing_hidden_cases_or_awarding_xp(python_demo_db):
+    add_submission(python_demo_db, "demo", "python", "print(4)", language="python", mode="RUN")
+    judge_client.enqueue_submission("demo")
+    with python_demo_db() as db:
+        item = db.get(Submission, "demo")
+        assert (item.status, item.verdict, item.total_tests, item.passed_tests) == ("FINISHED", "ACCEPTED", 1, 1)
+        assert "public sample tests only" in item.output and "Output:\n4\n" in item.output
+        assert db.get(UserProgress, 1) is None
+
+
+def test_demo_wrong_answer_and_full_submit_remain_distinct(python_demo_db):
+    add_submission(python_demo_db, "wrong-code", "python", "print(3)", language="python", mode="RUN")
+    add_submission(python_demo_db, "submit-code", "python", "print(4)", language="python", mode="SUBMIT")
+    judge_client.enqueue_submission("wrong-code")
+    judge_client.enqueue_submission("submit-code")
+    with python_demo_db() as db:
+        assert db.get(Submission, "wrong-code").verdict == "WRONG_ANSWER"
+        item = db.get(Submission, "submit-code")
+        assert item.status == "SYSTEM_ERROR" and "Use Run" in item.output
+        assert db.get(UserProgress, 1) is None

@@ -1,6 +1,7 @@
 """Limited judge for hosts without an isolated execution worker.
 
-Only literal answers are graded here. Source code is never executed by the API.
+Literal answers are graded here. In hosted_demo mode, a bounded Python subset
+can interpret public console samples without executing arbitrary Python.
 """
 import json
 import logging
@@ -14,11 +15,13 @@ from .config import settings
 from .database import Session
 from .gamification import award_submission
 from .learning import record_daily_completion
-from .models import DatasetPracticeRun, ProblemEvaluator, Submission, TestCase, User
+from .models import DatasetPracticeRun, Problem, ProblemEvaluator, Submission, TestCase, User
+from .python_demo import run_python_demo
 
 logger = logging.getLogger(__name__)
 ANSWER_KINDS = {"multiple_choice", "numerical"}
 UNAVAILABLE = "Isolated code execution is not configured on this deployment. Your submission has been saved; try again when the judge is online."
+DEMO_NOTICE = "Python demo — public sample tests only. No verified solve or XP."
 
 
 def _finish(submission: Submission, verdict: str, output: str) -> None:
@@ -48,6 +51,51 @@ def _matches_answer(kind: str, source: str, expected_json: str, tolerance: float
     return actual == expected if tolerance is None else abs(actual - expected) <= tolerance
 
 
+def _console_match(actual: str, expected: str, tolerance: float | None) -> bool:
+    if tolerance is not None:
+        try:
+            return abs(float(actual.strip()) - float(expected.strip())) <= tolerance
+        except ValueError:
+            return False
+    return actual.replace("\r\n", "\n").removesuffix("\n") == expected.replace("\r\n", "\n").removesuffix("\n")
+
+
+def _grade_demo(db, item: Submission) -> bool:
+    if settings().judge_mode != "hosted_demo" or item.language != "python":
+        return False
+    problem = db.execute(select(Problem.format, Problem.difficulty).where(Problem.slug == item.problem_slug)).one_or_none()
+    if problem is None or tuple(problem) != ("CODE", "Beginner"):
+        return False
+    if item.mode != "RUN":
+        _finish(item, "SYSTEM_ERROR", "Full coding submissions require the isolated judge. Use Run to try this beginner Python problem in demo mode.")
+        return True
+    item.started_at = datetime.now(timezone.utc)
+    item.attempt_count += 1
+    item.passed_tests = 0
+    cases = list(db.scalars(select(TestCase).where(
+        TestCase.problem_slug == item.problem_slug, TestCase.is_hidden.is_(False),
+    ).order_by(TestCase.position, TestCase.id).limit(6)))
+    item.total_tests = len(cases)
+    if not cases or len(cases) > 5:
+        _finish(item, "UNSUPPORTED_EVALUATOR", "This problem does not have a supported set of public demo cases.")
+        return True
+    elapsed = 0
+    for case in cases:
+        result = run_python_demo(item.source_code, case.input_data)
+        elapsed += result.execution_ms
+        if result.verdict != "COMPLETED":
+            _finish(item, result.verdict, f"{DEMO_NOTICE}\n{result.output}")
+            break
+        if not _console_match(result.output, case.expected_output, case.tolerance):
+            _finish(item, "WRONG_ANSWER", f"{DEMO_NOTICE}\nOutput:\n{result.output}")
+            break
+        item.passed_tests += 1
+    else:
+        _finish(item, "ACCEPTED", f"{DEMO_NOTICE}\nPublic samples passed.\nOutput:\n{result.output}")
+    item.execution_ms = elapsed
+    return True
+
+
 def grade_hosted_submission(submission_id: str) -> None:
     # Serialize awards per learner before locking the submission. All verdicts
     # and progression changes commit together; duplicate deliveries are no-ops.
@@ -68,7 +116,8 @@ def grade_hosted_submission(submission_id: str) -> None:
             return
         evaluator = db.get(ProblemEvaluator, item.problem_slug)
         if evaluator is None or evaluator.kind not in ANSWER_KINDS or item.language != "answer":
-            _finish(item, "SYSTEM_ERROR", UNAVAILABLE)
+            if evaluator is not None or not _grade_demo(db, item):
+                _finish(item, "SYSTEM_ERROR", UNAVAILABLE)
             db.commit()
             return
         item.started_at = datetime.now(timezone.utc)
@@ -113,8 +162,8 @@ def unavailable_dataset_run(run_id: str) -> None:
 
 
 def recover_queued(limit: int = 100) -> None:
-    """Bound startup recovery; preserve rows and code, never run submitted programs."""
-    if settings().judge_mode != "answers_only":
+    """Bound startup recovery; preserve rows and never execute arbitrary Python."""
+    if settings().judge_mode not in {"answers_only", "hosted_demo"}:
         return
     with Session() as db:
         submissions = list(db.scalars(select(Submission.id).where(Submission.status == "QUEUED").order_by(Submission.created_at).limit(limit)))

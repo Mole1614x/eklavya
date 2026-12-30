@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-export JUDGE_MODE="${JUDGE_MODE:-answers_only}"
+export JUDGE_MODE="${JUDGE_MODE:-hosted_demo}"
 
  echo 'Running database migrations...'
 alembic upgrade head
