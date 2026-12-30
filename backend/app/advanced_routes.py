@@ -387,7 +387,9 @@ def assessment_submission(attempt_id: str, problem_slug: str, payload: Submissio
         answer.answer, answer.language, answer.submission_id = payload.source_code, payload.language, submission.id
         answer.saved_at = datetime.now(timezone.utc)
     db.commit(); db.refresh(submission)
-    try: enqueue(submission.id)
+    try:
+        enqueue(submission.id)
+        db.refresh(submission)
     except Exception:
         submission.status, submission.verdict = "SYSTEM_ERROR", "SYSTEM_ERROR"
         submission.output, submission.finished_at = "The judge queue is unavailable. Please try again.", datetime.now(timezone.utc)
@@ -582,7 +584,9 @@ def create_dataset_practice(dataset_id: str, payload: DatasetPracticeWrite, db: 
     run = DatasetPracticeRun(id=str(uuid4()), user_id=user.id, dataset_id=item.id, technology=payload.technology,
                              source_code=payload.source_code, status="QUEUED")
     db.add(run); db.commit(); db.refresh(run)
-    try: enqueue(run.id)
+    try:
+        enqueue(run.id)
+        db.refresh(run)
     except Exception:
         run.status, run.output, run.finished_at = "SYSTEM_ERROR", "The judge queue is unavailable. Please try again.", datetime.now(timezone.utc)
         db.commit(); db.refresh(run)

@@ -190,6 +190,7 @@ def submit(
     db.refresh(submission)
     try:
         enqueue(submission.id)
+        db.refresh(submission)
     except Exception:
         submission.status = "SYSTEM_ERROR"
         submission.verdict = "SYSTEM_ERROR"

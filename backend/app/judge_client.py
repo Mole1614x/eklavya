@@ -10,6 +10,10 @@ client = Celery("eklavya-api", broker=settings().redis_url)
 
 
 def enqueue_submission(submission_id: str) -> None:
+    if settings().judge_mode == "answers_only":
+        from .hosted_judge import grade_hosted_submission
+        grade_hosted_submission(submission_id)
+        return
     client.send_task("judge.evaluate", args=[submission_id])
 
 
@@ -21,6 +25,10 @@ Enqueuer = Annotated[Callable[[str], None], Depends(get_enqueuer)]
 
 
 def enqueue_dataset_practice(run_id: str) -> None:
+    if settings().judge_mode == "answers_only":
+        from .hosted_judge import unavailable_dataset_run
+        unavailable_dataset_run(run_id)
+        return
     client.send_task("judge.dataset_practice", args=[run_id])
 
 

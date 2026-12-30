@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: int = 10
     public_cache_seconds: int = 30
     judge_stuck_seconds: int = 60
+    judge_mode: Literal["worker", "answers_only"] = "worker"
     secret_key: str = "local-development-secret-change-before-deployment"
     access_token_minutes: int = 15
     refresh_token_days: int = 30
